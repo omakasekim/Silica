@@ -4,6 +4,7 @@ import java.math.BigInteger
 import java.util.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -160,5 +161,34 @@ class HashLifeQueryTest {
         val early = HashLife().apply { place(Patterns.GOSPER_GUN) }
         early.advance(300 + phase)
         assertEquals(early.populationIn(0, 0, 35, 8), hash.populationIn(0, 0, 35, 8))
+    }
+
+    /**
+     * Every coordinate [HashLife.set] accepts must read back from [HashLife.get] at the same
+     * place, and anything outside that range must be refused, not written somewhere else.
+     * `Long.MIN_VALUE` used to land on (-4, 0), and 2^62 looped forever growing the root.
+     */
+    @Test
+    fun editsAtTheEdgeOfTheAddressableRangeRoundTripOrFail() {
+        val limit = HashLife.MAX_COORDINATE
+        for ((x, y) in listOf(limit - 1 to 0L, -limit to 0L, 0L to limit - 1, 0L to -limit, -limit to limit - 1)) {
+            val hash = HashLife()
+            hash[x, y] = true
+            assertTrue(hash[x, y], "($x, $y) did not read back")
+            assertEquals(1L, hash.population)
+            assertEquals(listOf(x to y), hash.cells(10))
+        }
+        val outside = listOf(
+            limit, -limit - 1, Long.MIN_VALUE, Long.MAX_VALUE, Long.MIN_VALUE + 1, 1L shl 62, -(1L shl 62),
+        )
+        for (v in outside) {
+            for ((x, y) in listOf(v to 0L, 0L to v)) {
+                val hash = HashLife()
+                hash[0, 0] = true
+                assertFailsWith<IllegalArgumentException>("($x, $y)") { hash[x, y] = true }
+                assertEquals(listOf(0L to 0L), hash.cells(10), "a refused edit must change nothing")
+                assertFalse(hash[x, y])
+            }
+        }
     }
 }

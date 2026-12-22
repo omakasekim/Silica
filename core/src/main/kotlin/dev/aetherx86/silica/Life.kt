@@ -436,9 +436,16 @@ class HashLife @JvmOverloads constructor(val rule: Rule = Rule.CONWAY) {
         return n === alive
     }
 
+    /**
+     * Sets one cell. [x] and [y] must lie in `-MAX_COORDINATE until MAX_COORDINATE`, the range
+     * [get] can read back. Anything outside it throws [IllegalArgumentException].
+     */
     operator fun set(x: Long, y: Long, value: Boolean) {
         check(root.level <= MAX_ADDRESSABLE_LEVEL) {
             "the universe has grown beyond 64-bit coordinates and can no longer be edited"
+        }
+        require(x >= -MAX_COORDINATE && x < MAX_COORDINATE && y >= -MAX_COORDINATE && y < MAX_COORDINATE) {
+            "cell ($x, $y) is outside the editable range -2^61 until 2^61"
         }
         val magnitude = maxOf(if (x < 0) -x else x + 1, if (y < 0) -y else y + 1)
         while (halfWidth(root) < magnitude) root = expand(root)
@@ -756,13 +763,19 @@ class HashLife @JvmOverloads constructor(val rule: Rule = Rule.CONWAY) {
         }
     }
 
-    private companion object {
-        const val MAX_ADDRESSABLE_LEVEL = 62
+    companion object {
+        private const val MAX_ADDRESSABLE_LEVEL = 62
+
+        /**
+         * Cells can be set and read at coordinates from `-MAX_COORDINATE` until `MAX_COORDINATE`
+         * (2^61), half the width of the largest root that 64-bit coordinates can address.
+         */
+        const val MAX_COORDINATE: Long = 1L shl (MAX_ADDRESSABLE_LEVEL - 1)
 
         /** Recursion depth tracks the root level, so this bounds stack use. */
-        const val MAX_EXPONENT = 1000
+        private const val MAX_EXPONENT = 1000
 
-        const val DEFAULT_CELL_LIMIT = 1_000_000
+        private const val DEFAULT_CELL_LIMIT = 1_000_000
     }
 }
 

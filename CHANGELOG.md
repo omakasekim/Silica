@@ -3,6 +3,14 @@
 Versions follow this rule: a bug or security fix increments `0.0.X`, and new functionality
 or new platform support increments `0.X.0`.
 
+## [0.3.1] - 2026-12-22
+
+- `HashLife.set` now refuses coordinates outside `-2^61 until 2^61` (the new public
+  `HashLife.MAX_COORDINATE`) with `IllegalArgumentException`. Before, `Long.MIN_VALUE` and
+  `Long.MAX_VALUE` overflowed and silently set the cell at (-4, 0), `-2^62` was written but `get`
+  could not read it back, and `2^62` or `Long.MIN_VALUE + 1` grew the root forever and hung. A
+  refused edit changes nothing. New test `editsAtTheEdgeOfTheAddressableRangeRoundTripOrFail`.
+
 ## [0.3.0] - 2026-11-26
 
 - Exact, translation-invariant `PatternClassifier` backed by `HashLife` on an unbounded plane:

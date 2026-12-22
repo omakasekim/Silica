@@ -46,6 +46,8 @@ error instead of exhausting memory.
 `HashLife` answers questions about patterns far beyond 64-bit coordinates. `advance(BigInteger)`
 takes any generation count, `boundingBox()` and `populationIn(...)` are exact at any size, and
 `cells()` and `toRle()` export the pattern while it still fits in 64-bit coordinates.
+Cells are set and read at coordinates from `-2^61` until `2^61` (`HashLife.MAX_COORDINATE`); setting
+one outside that range throws `IllegalArgumentException`.
 
 ```kotlin
 val life = HashLife(Rule.parse("B36/S23"))
