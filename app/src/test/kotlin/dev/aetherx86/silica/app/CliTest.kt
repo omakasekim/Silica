@@ -48,6 +48,36 @@ class CliTest {
     }
 
     @Test
+    fun numbersDoNotDependOnTheLocale() {
+        val before = java.util.Locale.getDefault()
+        try {
+            java.util.Locale.setDefault(java.util.Locale.GERMANY)
+            val out = cli("life", "--pattern", "glider", "--size", "64", "--generations", "4").out
+            assertTrue(Regex("""4 generations in \d+\.\d{3} s \(\d\.\d{2}e\+\d+ cells/s\)""").containsMatchIn(out), out)
+        } finally {
+            java.util.Locale.setDefault(before)
+        }
+    }
+
+    @Test
+    fun impossibleRequestsEndWithAMessage() {
+        assertEquals(2, cli("life", "--size", "2147483647").status)
+        val view = cli("view")
+        assertEquals(1, view.status)
+        assertTrue("display" in view.err, view.err)
+    }
+
+    @Test
+    fun theLifeImageShowsExactlyTheLiveCells() {
+        val file = File(tempDir(), "g.png")
+        assertEquals(0, cli("life", "--pattern", "glider", "--size", "64", "--generations", "0", "--png", file.path).status)
+        val image = javax.imageio.ImageIO.read(file)
+        val live = (0 until 64 * 64).filter { image.getRGB(it % 64, it / 64) and 0xFFFFFF == 0xE8E8F0 }.map { it % 64 to it / 64 }
+        assertEquals(Rle.parse(Patterns.GLIDER).map { (x, y) -> x + 16 to y + 16 }.toSet(), live.toSet())
+        assertEquals(0x0E0E14, image.getRGB(0, 0) and 0xFFFFFF)
+    }
+
+    @Test
     fun optionsSeparateSwitchesFromValuesAndRejectUnknownOnes() {
         val options = Options.parse(listOf("--json", "--size", "64"), setOf("size"), setOf("json"))
         assertTrue(options.flag("json"))

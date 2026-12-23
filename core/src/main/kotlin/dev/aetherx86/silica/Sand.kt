@@ -83,7 +83,6 @@ class SandWorld(
     private val sleeping: Boolean = true,
 ) {
     init {
-        require(width > 0 && height > 0) { "world dimensions must be positive" }
         require(chunkSize > 0) { "chunk size must be positive" }
     }
 
@@ -93,10 +92,10 @@ class SandWorld(
         const val SIDE = 2
     }
 
-    private val cells = IntArray(width * height)
+    private val cells = IntArray(gridArea(width, height))
     private val stamps = IntArray(width * height)
-    private val chunksWide = (width + chunkSize - 1) / chunkSize
-    private val chunksHigh = (height + chunkSize - 1) / chunkSize
+    private val chunksWide = (width - 1) / chunkSize + 1
+    private val chunksHigh = (height - 1) / chunkSize + 1
     private var awakeNow = BooleanArray(chunksWide * chunksHigh) { true }
     private var awakeNext = BooleanArray(chunksWide * chunksHigh)
 
@@ -111,12 +110,19 @@ class SandWorld(
     var totalCellsVisited = 0L
         private set
 
-    operator fun get(x: Int, y: Int): Cell = Cell(cells[y * width + x])
+    operator fun get(x: Int, y: Int): Cell {
+        checkCell(x, y, width, height)
+        return Cell(cells[y * width + x])
+    }
 
     fun inBounds(x: Int, y: Int): Boolean = x in 0 until width && y in 0 until height
 
-    /** Places a material. This is the only way to change the world from outside a frame. */
+    /**
+     * Places one of the [Material] constants, or does nothing outside the world. This is the only
+     * way to change the world from outside a frame.
+     */
     fun paint(x: Int, y: Int, type: Int) {
+        require(type in 0 until Material.COUNT) { "there is no material $type" }
         if (!inBounds(x, y)) return
         val variation = (random(x, y, frame, 7).toInt() and 0xFF)
         val life = when (type) {

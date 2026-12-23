@@ -31,7 +31,7 @@ Populations past 64 bits are real here: a Gosper gun has about 2^97 cells after 
 
 ## Rules, RLE and Hashlife queries
 
-Since 0.2.0 every engine takes a life-like rule. `Rule.parse` reads `B36/S23` in either case and
+Since 0.2.0 every engine takes a life-like rule. `Rule.parse` reads `B36/S23` in either case, also without the slash, and
 the older `S/B` form such as `23/36`, and `Rule.notation` prints the canonical form. `BitLife`
 keeps a dedicated path for Conway's rule and evaluates any other rule from a four-bit bit-sliced
 neighbor count. `HashLife` rejects `B0` rules, because under them the empty plane itself would
@@ -39,15 +39,16 @@ come alive.
 
 `Rle.read` returns the cells together with the header's size and rule and the `#N` and `#C`
 lines. `Rle.write` produces canonical RLE: translated to the origin, blank rows merged into one
-`n$` token, lines wrapped at 70 characters. Reading is bounded (run lengths up to 1,000,000,
-coordinates up to 2^30, ten million live cells by default), so a hostile file fails with an
-error instead of exhausting memory.
+`n$` token, lines wrapped at 70 characters. Reading is bounded (runs of live cells up to
+1,000,000, patterns up to 2^30 cells across, ten million live cells by default), so a hostile file fails with an
+error instead of exhausting memory. What `write` produces, `read` accepts.
 
 `HashLife` answers questions about patterns far beyond 64-bit coordinates. `advance(BigInteger)`
 takes any generation count, `boundingBox()` and `populationIn(...)` are exact at any size, and
 `cells()` and `toRle()` export the pattern while it still fits in 64-bit coordinates.
-Cells are set and read at coordinates from `-2^61` until `2^61` (`HashLife.MAX_COORDINATE`); setting
-one outside that range throws `IllegalArgumentException`.
+Cells can be read at any `Long` coordinates and set from `-2^61` until `2^61`
+(`HashLife.MAX_COORDINATE`); setting one outside that range throws `IllegalArgumentException`. The
+bounded grids throw `IndexOutOfBoundsException` for a cell outside them.
 
 ```kotlin
 val life = HashLife(Rule.parse("B36/S23"))
@@ -81,13 +82,14 @@ silica bench --json
 
 ### Pattern Dynamics Classifier (`v0.3.0`)
 
-`PatternClassifier` steps finite patterns on `HashLife`'s unbounded plane and normalizes each generation's bounding box with exact coordinate equality to detect periodicity and translation velocity with zero hash-collision false positives. It distinguishes `Extinct`, `StillLife`, `Oscillator`, `Spaceship` (`c/4 diagonal`, `c/2 orthogonal`, oblique), and `Unsettled` outcomes across any non-`B0` life-like rule, and ships with built-in patterns including `glider`, `lwss`, `blinker`, `block`, `beacon`, `toad`, `pulsar`, `pentadecathlon`, `replicator`, `gosper`, `rpentomino`, `acorn`, and `diehard`.
+`PatternClassifier` steps finite patterns on `HashLife`'s unbounded plane and normalizes each generation's bounding box with exact coordinate equality to detect periodicity and translation velocity. It keeps only a hash of each generation, so long runs need little memory, and confirms every match by computing the earlier generation again and comparing the cells, so a hash collision cannot cause a false result. It distinguishes `Extinct`, `StillLife`, `Oscillator`, `Spaceship` (`c/4 diagonal`, `c/2 orthogonal`, `(2,1)c/6 oblique`), and `Unsettled` outcomes across any non-`B0` life-like rule, and ships with built-in patterns including `glider`, `lwss`, `blinker`, `block`, `beacon`, `toad`, `pulsar`, `pentadecathlon`, `replicator`, `gosper`, `rpentomino`, `acorn`, and `diehard`.
 
 `--rule` overrides the rule named in an RLE file, which overrides Conway's. `--every N` samples
 the population every `N` generations, up to 10,000 samples. `bench` times one fixed workload per
 engine after an untimed warm-up, and `--quick` shrinks the workloads. Bad input exits with
 status 2 and a one-line message; a valid request that cannot be met, such as exporting a pattern
-that has spread past 64-bit coordinates, exits with status 1.
+that has spread past 64-bit coordinates or a run that needs more memory than there is, exits with
+status 1. `life --size` goes up to 32768.
 
 ## Falling sand
 
@@ -159,14 +161,15 @@ The tests pin behavior against published facts and against independent implement
 
 ## Measured
 
-Single runs on an Apple Silicon laptop.
+`silica bench` and `silica life --size 2048` on an Apple Silicon laptop, with other builds running at the
+same time. An idle machine is faster.
 
 | Operation | Result |
 | --- | --- |
-| `BitLife`, 2048 x 2048, 2000 generations | About 2 * 10^10 cells per second, on one thread |
-| `BitLife`, 1024 x 1024, 500 generations of `B36/S23` | About 7 * 10^9 cells per second |
-| `HashLife`, Gosper gun, 2^100 generations | 16 milliseconds |
-| `SandWorld`, 512 x 288 demo scene, 700 frames | About 2500 frames per second |
+| `BitLife`, 2048 x 2048, 2000 generations | About 1.0 * 10^10 cells per second, on one thread |
+| `BitLife`, 1024 x 1024, 500 generations of `B36/S23` | About 3.9 * 10^9 cells per second |
+| `HashLife`, Gosper gun, 2^100 generations | 18 milliseconds |
+| `SandWorld`, 512 x 288 demo scene, 700 frames | About 1700 frames per second |
 
 ## Versioning
 

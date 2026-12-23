@@ -12,10 +12,19 @@ import dev.omakasekim.silica.RlePattern
 import dev.omakasekim.silica.Rule
 import dev.omakasekim.silica.SandWorld
 import java.awt.image.BufferedImage
+import java.awt.image.IndexColorModel
 import java.io.File
 import java.io.PrintStream
 import java.math.BigInteger
 import javax.imageio.ImageIO
+
+/** Formats numbers the same way everywhere, instead of with the decimal comma of some locales. */
+private fun String.fmt(vararg args: Any?): String = String.format(java.util.Locale.ROOT, this, *args)
+
+/** Writes a PNG, or fails with an error rather than with the `false` that is easy to overlook. */
+private fun writePng(image: BufferedImage, path: String) {
+    if (!ImageIO.write(image, "png", File(path))) throw java.io.IOException("cannot write a PNG image to $path")
+}
 
 /** Parsed `--key value` options and bare `--flag` switches, checked against what a command accepts. */
 internal class Options private constructor(
@@ -103,6 +112,9 @@ internal fun loadPattern(options: Options): RlePattern {
 internal fun ruleFor(options: Options, pattern: RlePattern): Rule =
     options["rule"]?.let(Rule::parse) ?: pattern.rule ?: Rule.CONWAY
 
+/** Largest `--size`. The grid takes 256 MiB there, and an image of it as much again. */
+private const val MAX_LIFE_SIZE = 32_768
+
 private fun writeText(path: String, text: String) {
     File(path).writeText(text)
 }
@@ -118,7 +130,7 @@ internal fun runSand(options: Options, out: PrintStream) {
     options["png"]?.let { path ->
         val image = BufferedImage(world.width, world.height, BufferedImage.TYPE_INT_RGB)
         render(world, image)
-        ImageIO.write(image, "png", File(path))
+        writePng(image, path)
     }
     if (options.flag("json")) {
         out.println(
@@ -138,13 +150,13 @@ internal fun runSand(options: Options, out: PrintStream) {
         )
         return
     }
-    out.println("%d frames in %.3f s (%.0f frames/s)".format(frames, elapsed, frames / elapsed))
-    out.println("cells visited: %d of %d".format(world.totalCellsVisited, possible))
+    out.println("%d frames in %.3f s (%.0f frames/s)".fmt(frames, elapsed, frames / elapsed))
+    out.println("cells visited: %d of %d".fmt(world.totalCellsVisited, possible))
     options["png"]?.let { out.println("wrote $it") }
 }
 
 internal fun runLife(options: Options, out: PrintStream) {
-    val size = options.int("size", 1024)
+    val size = options.int("size", 1024, 1..MAX_LIFE_SIZE)
     val generations = options.int("generations", 2000, 0..Int.MAX_VALUE)
     val edge = when (val name = options["edge"] ?: "torus") {
         "torus" -> Edge.TORUS
@@ -166,9 +178,11 @@ internal fun runLife(options: Options, out: PrintStream) {
     val elapsed = (System.nanoTime() - started) / 1e9
     val cellsPerSecond = generations.toDouble() * size * size / elapsed
     options["png"]?.let { path ->
-        val image = BufferedImage(size, size, BufferedImage.TYPE_INT_RGB)
-        for (y in 0 until size) for (x in 0 until size) image.setRGB(x, y, if (grid[x, y]) 0xE8E8F0 else 0x0E0E14)
-        ImageIO.write(image, "png", File(path))
+        // Two colors need one bit per pixel, which keeps the largest grids within reach.
+        val colors = IndexColorModel(1, 2, byteArrayOf(0x0E, 0xE8.toByte()), byteArrayOf(0x0E, 0xE8.toByte()), byteArrayOf(0x14, 0xF0.toByte()))
+        val image = BufferedImage(size, size, BufferedImage.TYPE_BYTE_BINARY, colors)
+        for (y in 0 until size) for (x in 0 until size) if (grid[x, y]) image.raster.setSample(x, y, 0, 1)
+        writePng(image, path)
     }
     options["out"]?.let { path ->
         val live = ArrayList<Pair<Int, Int>>()
@@ -195,7 +209,7 @@ internal fun runLife(options: Options, out: PrintStream) {
         return
     }
     out.println("rule: ${rule.notation}")
-    out.println("%d generations in %.3f s (%.2e cells/s)".format(generations, elapsed, cellsPerSecond))
+    out.println("%d generations in %.3f s (%.2e cells/s)".fmt(generations, elapsed, cellsPerSecond))
     out.println("population: ${grid.population()}")
     options["png"]?.let { out.println("wrote $it") }
     options["out"]?.let { out.println("wrote $it") }
@@ -203,6 +217,9 @@ internal fun runLife(options: Options, out: PrintStream) {
 
 /** Upper bound on `--every` samples, so a tiny interval cannot flood the output. */
 internal const val MAX_SAMPLES = 10_000
+
+/** Memo table size at which sampling with `--every` starts over, to bound its memory. */
+private const val MAX_NODES = 4_000_000
 
 internal fun runHashLife(options: Options, out: PrintStream) {
     val exponentText = options["exponent"]
@@ -234,6 +251,8 @@ internal fun runHashLife(options: Options, out: PrintStream) {
         while (done < total) {
             val step = every.min(total.subtract(done))
             hash.advance(step)
+            // Between samples nothing but the pattern itself has to be remembered.
+            if (hash.nodeCount > MAX_NODES) hash.compact()
             done = done.add(step)
             samples.add(hash.generation to hash.exactPopulation)
         }
@@ -271,7 +290,7 @@ internal fun runHashLife(options: Options, out: PrintStream) {
     out.println("rule: ${rule.notation}")
     for ((g, p) in samples) out.println("generation $g: population $p")
     val what = if (exponent != null) "2^$exponent" else total.toString()
-    out.println("advanced $what generations in %.3f s".format(elapsed))
+    out.println("advanced $what generations in %.3f s".fmt(elapsed))
     out.println("generation: ${hash.generation}")
     out.println("population: ${hash.exactPopulation}")
     out.println("distinct nodes: ${hash.nodeCount}")
@@ -413,7 +432,8 @@ internal fun benchmark(quick: Boolean): List<BenchResult> {
         },
     )
     return workloads.map { (name, work, run) ->
-        run()
+        val warmUp = run()
+        check(warmUp.first > 0)
         val (seconds, rate) = run()
         BenchResult(name, work, seconds, rate.first, rate.second)
     }
@@ -450,6 +470,6 @@ internal fun runBench(options: Options, out: PrintStream) {
         return
     }
     for (r in results) {
-        out.println("%-20s %10.4f s %12.3e %-9s %s".format(r.name, r.seconds, r.rate, r.unit, r.work))
+        out.println("%-20s %10.4f s %12.3e %-9s %s".fmt(r.name, r.seconds, r.rate, r.unit, r.work))
     }
 }

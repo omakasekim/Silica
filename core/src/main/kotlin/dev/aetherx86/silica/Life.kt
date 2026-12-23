@@ -1,5 +1,20 @@
 package dev.omakasekim.silica
 
+/** The number of cells in a grid, checked to fit in one array. */
+internal fun gridArea(width: Int, height: Int): Int {
+    require(width > 0 && height > 0) { "grid dimensions must be positive" }
+    // A few entries less than Int.MAX_VALUE, which is where the JVM itself stops.
+    require(width.toLong() * height <= Int.MAX_VALUE - 8) { "a grid of $width x $height is too large" }
+    return width * height
+}
+
+/** Without this check, a cell right of the last column would be the first one of the next row. */
+internal fun checkCell(x: Int, y: Int, width: Int, height: Int) {
+    if (x < 0 || y < 0 || x >= width || y >= height) {
+        throw IndexOutOfBoundsException("cell ($x, $y) is outside the $width x $height grid")
+    }
+}
+
 /** How a grid treats cells beyond its edge. */
 enum class Edge { DEAD, TORUS }
 
@@ -32,11 +47,11 @@ data class Rule(val birth: Int, val survive: Int) {
 
         val CONWAY = Rule(1 shl 3, (1 shl 2) or (1 shl 3))
 
-        private val BS = Regex("""^[Bb]([0-8]*)/[Ss]([0-8]*)$""")
+        private val BS = Regex("""^[Bb]([0-8]*)/?[Ss]([0-8]*)$""")
         private val LEGACY = Regex("""^([0-8]*)/([0-8]*)$""")
 
         /**
-         * Parses `B3/S23` notation in either case, or the older `S/B` form `23/3` that many RLE
+         * Parses `B3/S23` notation in either case, with or without the slash, or the older `S/B` form `23/3` that many RLE
          * files still use. Digits may appear in any order.
          */
         fun parse(text: String): Rule {
@@ -68,19 +83,19 @@ class LifeGrid(
     val edge: Edge = Edge.DEAD,
     val rule: Rule = Rule.CONWAY,
 ) {
-    init {
-        require(width > 0 && height > 0) { "grid dimensions must be positive" }
-    }
-
-    private var curr = ByteArray(width * height)
+    private var curr = ByteArray(gridArea(width, height))
     private var next = ByteArray(width * height)
 
     var generation = 0L
         private set
 
-    operator fun get(x: Int, y: Int): Boolean = curr[y * width + x] != 0.toByte()
+    operator fun get(x: Int, y: Int): Boolean {
+        checkCell(x, y, width, height)
+        return curr[y * width + x] != 0.toByte()
+    }
 
     operator fun set(x: Int, y: Int, alive: Boolean) {
+        checkCell(x, y, width, height)
         curr[y * width + x] = if (alive) 1 else 0
     }
 
@@ -134,20 +149,23 @@ class BitLife @JvmOverloads constructor(
     /** Neighbor counts that matter to the rule, so the generic path skips the rest. */
     private val activeCounts = (0..8).filter { rule.born(it) || rule.survives(it) }.toIntArray()
 
-    private val words = (width + 63) / 64
+    private val words = (width - 1) / 64 + 1
     private val lastWord = words - 1
     private val lastBit = (width - 1) % 64
     private val lastMask = if (width % 64 == 0) -1L else (1L shl (width % 64)) - 1
-    private var curr = LongArray(words * height)
+    private var curr = LongArray(gridArea(words, height))
     private var next = LongArray(words * height)
 
     var generation = 0L
         private set
 
-    operator fun get(x: Int, y: Int): Boolean =
-        (curr[y * words + x / 64] ushr (x % 64)) and 1L != 0L
+    operator fun get(x: Int, y: Int): Boolean {
+        checkCell(x, y, width, height)
+        return (curr[y * words + x / 64] ushr (x % 64)) and 1L != 0L
+    }
 
     operator fun set(x: Int, y: Int, alive: Boolean) {
+        checkCell(x, y, width, height)
         val i = y * words + x / 64
         val bit = 1L shl (x % 64)
         curr[i] = if (alive) curr[i] or bit else curr[i] and bit.inv()
@@ -414,10 +432,12 @@ class HashLife @JvmOverloads constructor(val rule: Rule = Rule.CONWAY) {
 
     private fun halfWidth(n: Node): Long = 1L shl (n.level - 1)
 
+    /** Reads one cell, at any coordinates. */
     operator fun get(x: Long, y: Long): Boolean {
-        // After a huge advance the root can outgrow 64-bit coordinates. Everything a Long can
-        // address lies inside the center, so the outer levels can be skipped.
         var n = root
+        // After a huge advance cells can lie past the range that the arithmetic below can handle.
+        if (n.level > MAX_ADDRESSABLE_LEVEL && !isEditable(x, y)) return populationIn(x, y, x, y).signum() != 0
+        // Everything else lies inside the center, so the outer levels can be skipped.
         while (n.level > MAX_ADDRESSABLE_LEVEL) n = center(n)
         var cx = x
         var cy = y
@@ -437,14 +457,14 @@ class HashLife @JvmOverloads constructor(val rule: Rule = Rule.CONWAY) {
     }
 
     /**
-     * Sets one cell. [x] and [y] must lie in `-MAX_COORDINATE until MAX_COORDINATE`, the range
-     * [get] can read back. Anything outside it throws [IllegalArgumentException].
+     * Sets one cell. [x] and [y] must lie in `-MAX_COORDINATE until MAX_COORDINATE`. Anything
+     * outside it throws [IllegalArgumentException].
      */
     operator fun set(x: Long, y: Long, value: Boolean) {
         check(root.level <= MAX_ADDRESSABLE_LEVEL) {
             "the universe has grown beyond 64-bit coordinates and can no longer be edited"
         }
-        require(x >= -MAX_COORDINATE && x < MAX_COORDINATE && y >= -MAX_COORDINATE && y < MAX_COORDINATE) {
+        require(isEditable(x, y)) {
             "cell ($x, $y) is outside the editable range -2^61 until 2^61"
         }
         val magnitude = maxOf(if (x < 0) -x else x + 1, if (y < 0) -y else y + 1)
@@ -452,6 +472,9 @@ class HashLife @JvmOverloads constructor(val rule: Rule = Rule.CONWAY) {
         val half = halfWidth(root)
         root = setIn(root, x + half, y + half, value)
     }
+
+    private fun isEditable(x: Long, y: Long): Boolean =
+        x >= -MAX_COORDINATE && x < MAX_COORDINATE && y >= -MAX_COORDINATE && y < MAX_COORDINATE
 
     private fun setIn(n: Node, x: Long, y: Long, value: Boolean): Node {
         if (n.level == 0) return if (value) alive else dead
@@ -524,11 +547,11 @@ class HashLife @JvmOverloads constructor(val rule: Rule = Rule.CONWAY) {
             val n00 = advance(nw)
             val n01 = advance(make(nw.ne!!, ne.nw!!, nw.se!!, ne.sw!!))
             val n02 = advance(ne)
-            val n10 = advance(make(nw.sw!!, nw.se!!, sw.nw!!, sw.ne!!))
-            val n11 = advance(make(nw.se!!, ne.sw!!, sw.ne!!, se.nw!!))
-            val n12 = advance(make(ne.sw!!, ne.se!!, se.nw!!, se.ne!!))
+            val n10 = advance(make(nw.sw!!, nw.se, sw.nw!!, sw.ne!!))
+            val n11 = advance(make(nw.se, ne.sw, sw.ne, se.nw!!))
+            val n12 = advance(make(ne.sw, ne.se!!, se.nw, se.ne!!))
             val n20 = advance(sw)
-            val n21 = advance(make(sw.ne!!, se.nw!!, sw.se!!, se.sw!!))
+            val n21 = advance(make(sw.ne, se.nw, sw.se!!, se.sw!!))
             val n22 = advance(se)
             make(
                 step(make(n00, n01, n10, n11), exponent),
@@ -720,7 +743,7 @@ class HashLife @JvmOverloads constructor(val rule: Rule = Rule.CONWAY) {
     @JvmOverloads
     fun toRle(limit: Int = DEFAULT_CELL_LIMIT): String {
         val bounds = boundingBox() ?: return Rle.write(emptyList(), rule)
-        val maxSide = java.math.BigInteger.valueOf(Rle.MAX_COORDINATE.toLong() + 1)
+        val maxSide = java.math.BigInteger.valueOf(Rle.MAX_COORDINATE.toLong())
         check(bounds.width <= maxSide && bounds.height <= maxSide) { "the pattern is too large for RLE" }
         val live = cells(limit)
         val minX = bounds.minX.toLong()
@@ -767,7 +790,7 @@ class HashLife @JvmOverloads constructor(val rule: Rule = Rule.CONWAY) {
         private const val MAX_ADDRESSABLE_LEVEL = 62
 
         /**
-         * Cells can be set and read at coordinates from `-MAX_COORDINATE` until `MAX_COORDINATE`
+         * Cells can be set at coordinates from `-MAX_COORDINATE` until `MAX_COORDINATE`
          * (2^61), half the width of the largest root that 64-bit coordinates can address.
          */
         const val MAX_COORDINATE: Long = 1L shl (MAX_ADDRESSABLE_LEVEL - 1)
@@ -796,11 +819,14 @@ data class RlePattern(
 
 /** Reads and writes the standard RLE pattern format. */
 object Rle {
-    /** Largest coordinate a pattern may reach, which keeps every size an `Int`. */
+    /** The most columns or rows a pattern may span, which keeps every size an `Int`. */
     const val MAX_COORDINATE = 1 shl 30
 
     /** Default bound on live cells read from one file, so hostile input cannot exhaust memory. */
     const val DEFAULT_MAX_CELLS = 10_000_000
+
+    /** Longest run of live cells in one token. Blank runs may be as long as a pattern is wide. */
+    private const val MAX_LIVE_RUN = 1_000_000
 
     /** Longest line [write] produces, as the format recommends. */
     const val LINE_LENGTH = 70
@@ -832,6 +858,8 @@ object Rle {
         val body = StringBuilder()
         var headerSeen = false
         for (raw in text.lineSequence()) {
+            // What follows the end mark is free text, not a header or comments of this pattern.
+            if ('!' in body) break
             val line = raw.trim()
             when {
                 line.startsWith("#") -> {
@@ -874,16 +902,18 @@ object Rle {
         for (c in body) {
             when (c) {
                 in '0'..'9' -> {
-                    run = run * 10 + (c - '0')
-                    require(run <= 1_000_000) { "run length is too large" }
+                    val longer = run * 10L + (c - '0')
+                    require(longer <= MAX_COORDINATE) { "run length is too large" }
+                    run = longer.toInt()
                 }
                 'b', '.' -> {
+                    require(x.toLong() + maxOf(run, 1) <= MAX_COORDINATE) { "pattern is wider than $MAX_COORDINATE cells" }
                     x += maxOf(run, 1)
-                    require(x <= MAX_COORDINATE) { "pattern is wider than $MAX_COORDINATE cells" }
                     run = 0
                 }
                 'o', 'A' -> {
                     val count = maxOf(run, 1)
+                    require(count <= MAX_LIVE_RUN) { "run length is too large" }
                     require(x + count <= MAX_COORDINATE) { "pattern is wider than $MAX_COORDINATE cells" }
                     require(cells.size.toLong() + count <= maxCells) { "pattern has more than $maxCells live cells" }
                     repeat(count) { cells.add(x++ to y) }
@@ -891,8 +921,8 @@ object Rle {
                     run = 0
                 }
                 '$' -> {
+                    require(y.toLong() + maxOf(run, 1) <= MAX_COORDINATE) { "pattern is taller than $MAX_COORDINATE cells" }
                     y += maxOf(run, 1)
-                    require(y <= MAX_COORDINATE) { "pattern is taller than $MAX_COORDINATE cells" }
                     x = 0
                     run = 0
                 }
@@ -941,7 +971,7 @@ object Rle {
         val minY = cells.minOf { it.second }
         val maxX = cells.maxOf { it.first }
         val maxY = cells.maxOf { it.second }
-        require(maxX.toLong() - minX <= MAX_COORDINATE && maxY.toLong() - minY <= MAX_COORDINATE) {
+        require(maxX.toLong() - minX < MAX_COORDINATE && maxY.toLong() - minY < MAX_COORDINATE) {
             "pattern is larger than $MAX_COORDINATE cells across"
         }
         out.append("x = ").append(maxX - minX + 1)
@@ -974,7 +1004,7 @@ object Rle {
             }
             if (x > column) emit(x - column, 'b')
             var length = 1
-            while (i + length < sorted.size && sorted[i + length] == (x + length to y)) length++
+            while (length < MAX_LIVE_RUN && i + length < sorted.size && sorted[i + length] == (x + length to y)) length++
             emit(length, 'o')
             column = x + length
             i += length

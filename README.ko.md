@@ -29,13 +29,13 @@ life.advancePowerOfTwo(100)
 
 ## 벤치마크 성능
 
-Apple Silicon 단일 스레드 기준 측정치:
+Apple Silicon 단일 스레드 기준 측정치 (다른 빌드가 함께 실행 중인 상태):
 
 | 작업 | 결과 |
 | --- | --- |
-| `BitLife`, 2048 x 2048, 2000 세대 | 단일 스레드 기준 초당 약 2 * 10^10 셀 |
-| `HashLife`, Gosper gun, 2^100 세대 | 16 밀리초 |
-| `SandWorld`, 512 x 288 데모 씬, 700 프레임 | 초당 약 2500 프레임 |
+| `BitLife`, 2048 x 2048, 2000 세대 | 단일 스레드 기준 초당 약 1.0 * 10^10 셀 |
+| `HashLife`, Gosper gun, 2^100 세대 | 18 밀리초 |
+| `SandWorld`, 512 x 288 데모 씬, 700 프레임 | 초당 약 1700 프레임 |
 
 ## 버전 관리
 
@@ -43,7 +43,7 @@ Apple Silicon 단일 스레드 기준 측정치:
 
 ## 0.3.0 변경 사항
 
-- 무한 평면 기반 `HashLife`를 활용한 정확한 이동 불변 패턴 동역학 분류기(`PatternClassifier`)를 추가했습니다. 임의의 비-`B0` 규칙에서 유한 패턴의 소멸(`Extinct`), 정지체(`StillLife`), 진동자(`Oscillator`), 우주선(`Spaceship`, 주기·변위·기약 속도 예: `c/4 diagonal`, `c/2 orthogonal`) 및 미안정(`Unsettled`) 상태를 해시 충돌 오탐 없이 판별합니다.
+- 무한 평면 기반 `HashLife`를 활용한 정확한 이동 불변 패턴 동역학 분류기(`PatternClassifier`)를 추가했습니다. 임의의 비-`B0` 규칙에서 유한 패턴의 소멸(`Extinct`), 정지체(`StillLife`), 진동자(`Oscillator`), 우주선(`Spaceship`, 주기·변위·기약 속도 예: `c/4 diagonal`, `c/2 orthogonal`) 및 미안정(`Unsettled`) 상태를 해시 충돌 오탐 없이 판별합니다. 세대마다 해시만 보관하고, 일치하면 이전 세대를 다시 계산해 셀 단위로 확인합니다.
 - 새 CLI 명령 `silica classify [--pattern NAME | --rle FILE] [--rule RULE] [--max-generations N] [--json]` 추가.
 - 내장 패턴 카탈로그 확장: `BEACON`, `TOAD`, `LWSS`(경량 우주선), `PENTADECATHLON`(주기 15 진동자), HighLife `REPLICATOR`.
 

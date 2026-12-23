@@ -6,6 +6,7 @@ import java.awt.BorderLayout
 import java.awt.Color
 import java.awt.Dimension
 import java.awt.Graphics
+import java.awt.GraphicsEnvironment
 import java.awt.event.KeyAdapter
 import java.awt.event.KeyEvent
 import java.awt.event.MouseAdapter
@@ -156,6 +157,10 @@ internal fun run(args: List<String>, out: PrintStream, err: PrintStream): Int {
         when (args[0]) {
             "view" -> {
                 Options.parse(rest, emptySet())
+                if (GraphicsEnvironment.isHeadless()) {
+                    err.println("error: view needs a display; try silica sand --png FILE")
+                    return 1
+                }
                 SwingUtilities.invokeLater { openWindow() }
             }
             "sand" -> runSand(Options.parse(rest, setOf("frames", "png"), setOf("json")), out)
@@ -188,6 +193,9 @@ internal fun run(args: List<String>, out: PrintStream, err: PrintStream): Int {
         1
     } catch (e: java.io.IOException) {
         err.println("error: ${e.message}")
+        1
+    } catch (_: OutOfMemoryError) {
+        err.println("error: not enough memory; fewer generations, a smaller size, or JAVA_OPTS=-Xmx8g may help")
         1
     }
 }

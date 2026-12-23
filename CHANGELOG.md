@@ -3,6 +3,34 @@
 Versions follow this rule: a bug or security fix increments `0.0.X`, and new functionality
 or new platform support increments `0.X.0`.
 
+## Unreleased
+
+### Fixed
+
+- `Rle.write` and `HashLife.toRle` produced files that `Rle.read` refused: gaps of more than 1,000,000
+  blank cells, which escaping gliders leave after some millions of generations, and longer live rows.
+  Blank runs may now be as long as a pattern is wide, and live runs are split. Sums of run lengths
+  can no longer overflow, and the largest size is the same for reading and writing.
+- `HashLife[x, y]` returned `false` for live cells past 2^61, which `cells()` listed. It now reads
+  any `Long` coordinates.
+- A cell outside a `LifeGrid`, `BitLife` or `SandWorld` was read from or written to another row, and in
+  `BitLife` could be counted without being part of the grid. This now throws
+  `IndexOutOfBoundsException`. `SandWorld.paint` still ignores cells outside, but refuses unknown materials,
+  which used to crash a later `step`.
+- Grids whose area overflows, such as 65536 x 65536, are refused instead of being created empty.
+- Text after the `!` of an RLE file could be taken for a header and make the file fail.
+- `PatternClassifier` kept the cells of every generation, which filled the heap on long runs. It now
+  keeps a hash each and confirms matches exactly. 100,000 generations of the Gosper gun finish.
+- Oblique velocities were not reduced and read `(1,-2)/6c`. They are now `(2,1)c/6 oblique`, and light
+  speed is `c` instead of `c/1`.
+- Command line: a `--size` too large, running out of memory, and `view` without a display end with a
+  message instead of a stack trace. Numbers no longer use the decimal comma of some locales.
+  `hashlife --every` keeps its memory bounded.
+
+### Added
+
+- `Rule.parse` reads rules without the slash, such as `b3s23`.
+
 ## [0.3.1] - 2026-12-22
 
 - `HashLife.set` now refuses coordinates outside `-2^61 until 2^61` (the new public

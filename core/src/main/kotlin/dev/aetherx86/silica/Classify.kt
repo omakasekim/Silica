@@ -1,6 +1,5 @@
 package dev.omakasekim.silica
 
-import java.math.BigInteger
 import kotlin.math.abs
 
 /**
@@ -27,7 +26,7 @@ sealed class PatternOutcome {
         val dy: Long,
         val population: Int,
     ) : PatternOutcome() {
-        /** Human-readable canonical velocity string such as `c/4 diagonal` or `c/2 orthogonal`. */
+        /** Reduced velocity such as `c/4 diagonal`, `c/2 orthogonal` or `(2,1)c/6 oblique`. */
         val velocity: String
             get() = formatVelocity(dx, dy, period)
     }
@@ -43,29 +42,48 @@ data class Classification(val rule: Rule, val outcome: PatternOutcome)
  * Exact, translation-invariant pattern dynamics classifier backed by [HashLife].
  *
  * Stepping on [HashLife]'s unbounded plane ensures moving spaceships never collide with a grid
- * boundary. Canonical bounding-box normalization with exact cell-coordinate equality guarantees
- * zero false positives from hash collisions.
+ * boundary. Only a hash and the position of each generation are kept, so long runs need little
+ * memory, and every match is confirmed by comparing the exact cells, so a hash collision can never
+ * be mistaken for a repetition.
  */
 object PatternClassifier {
     const val DEFAULT_MAX_GENERATIONS: Int = 2_000
     const val DEFAULT_MAX_CELLS: Int = 50_000
 
-    private data class Snapshot(val generation: Int, val minX: Long, val minY: Long)
+    /** Compacting the memo table at this size keeps a long run from filling the heap. */
+    private const val MAX_NODES = 2_000_000
 
-    private class NormalizedShape(val width: Long, val height: Long, val cells: LongArray) {
-        private val cachedHash: Int = run {
-            var h = 31 * width.hashCode() + height.hashCode()
-            h = 31 * h + cells.contentHashCode()
-            h
+    /** Where a generation's pattern was, and the hash of its shape. The cells are not kept. */
+    private class Snapshot(val generation: Int, val minX: Long, val minY: Long)
+
+    /** Live cells relative to the corner of their bounding box, in row-major order. */
+    private class Shape(val minX: Long, val minY: Long, val cells: LongArray) {
+        val hash: Long
+            get() = cells.fold(cells.size.toLong()) { h, c ->
+                val z = (h xor c) * -0x61c8864680b583ebL
+                z xor (z ushr 32)
+            }
+    }
+
+    /** The current pattern, or null if it has too many cells or spread too far to be compared. */
+    private fun shapeOf(life: HashLife, maxCells: Int): Shape? {
+        if (life.population > maxCells) return null
+        val box = life.boundingBox() ?: return null
+        if (!fitsInLong(box) || box.width.bitLength() > 31 || box.height.bitLength() > 31) return null
+        val minX = box.minX.longValueExact()
+        val minY = box.minY.longValueExact()
+        val live = life.cells(maxCells)
+        val packed = LongArray(live.size) { i ->
+            val (x, y) = live[i]
+            ((y - minY) shl 32) or (x - minX)
         }
+        return Shape(minX, minY, packed)
+    }
 
-        override fun equals(other: Any?): Boolean =
-            other is NormalizedShape &&
-                width == other.width &&
-                height == other.height &&
-                cells.contentEquals(other.cells)
-
-        override fun hashCode(): Int = cachedHash
+    private fun load(cells: Collection<Pair<Int, Int>>, rule: Rule): HashLife {
+        val life = HashLife(rule)
+        for ((x, y) in cells) life[x.toLong(), y.toLong()] = true
+        return life
     }
 
     /**
@@ -83,51 +101,40 @@ object PatternClassifier {
     ): Classification {
         require(maxGenerations >= 0) { "maxGenerations must be non-negative: $maxGenerations" }
         require(maxCells > 0) { "maxCells must be positive: $maxCells" }
-        val hash = HashLife(rule)
-        for ((x, y) in cells) hash[x.toLong(), y.toLong()] = true
-
-        val seen = HashMap<NormalizedShape, Snapshot>()
+        val life = load(cells, rule)
+        val seen = HashMap<Long, MutableList<Snapshot>>()
         for (gen in 0..maxGenerations) {
-            if (hash.exactPopulation == BigInteger.ZERO) {
-                return Classification(rule, PatternOutcome.Extinct(gen))
-            }
-            if (hash.exactPopulation <= BigInteger.valueOf(maxCells.toLong())) {
-                val box = hash.boundingBox()
-                if (box != null && fitsInLong(box)) {
-                    val minX = box.minX.longValueExact()
-                    val minY = box.minY.longValueExact()
-                    val width = box.maxX.subtract(box.minX).longValueExact() + 1L
-                    val height = box.maxY.subtract(box.minY).longValueExact() + 1L
-                    if (width <= 0x7FFF_FFFFL && height <= 0x7FFF_FFFFL) {
-                        val live = hash.cells(maxCells)
-                        val packed = LongArray(live.size)
-                        for (i in live.indices) {
-                            val (cx, cy) = live[i]
-                            packed[i] = ((cy - minY) shl 32) or ((cx - minX) and 0xFFFF_FFFFL)
-                        }
-                        packed.sort()
-                        val shape = NormalizedShape(width, height, packed)
-                        val prev = seen[shape]
-                        if (prev != null) {
-                            val period = gen - prev.generation
-                            val dx = minX - prev.minX
-                            val dy = minY - prev.minY
-                            val outcome = when {
-                                dx == 0L && dy == 0L && period == 1 -> PatternOutcome.StillLife(prev.generation, live.size)
-                                dx == 0L && dy == 0L -> PatternOutcome.Oscillator(prev.generation, period, live.size)
-                                else -> PatternOutcome.Spaceship(prev.generation, period, dx, dy, live.size)
-                            }
-                            return Classification(rule, outcome)
-                        }
-                        seen[shape] = Snapshot(gen, minX, minY)
-                    }
+            if (life.population == 0L) return Classification(rule, PatternOutcome.Extinct(gen))
+            val shape = shapeOf(life, maxCells)
+            if (shape != null) {
+                val sameHash = seen.getOrPut(shape.hash) { ArrayList(1) }
+                // Equal hashes only suggest a repetition. The earlier generation is computed again
+                // from the start and compared cell by cell, so that a collision cannot decide.
+                val earlier = sameHash.firstOrNull { snapshot ->
+                    val again = load(cells, rule)
+                    again.advance(snapshot.generation.toLong())
+                    shapeOf(again, maxCells)?.cells.contentEquals(shape.cells)
                 }
+                if (earlier != null) {
+                    val period = gen - earlier.generation
+                    val dx = shape.minX - earlier.minX
+                    val dy = shape.minY - earlier.minY
+                    val population = shape.cells.size
+                    val outcome = when {
+                        dx != 0L || dy != 0L -> PatternOutcome.Spaceship(earlier.generation, period, dx, dy, population)
+                        period == 1 -> PatternOutcome.StillLife(earlier.generation, population)
+                        else -> PatternOutcome.Oscillator(earlier.generation, period, population)
+                    }
+                    return Classification(rule, outcome)
+                }
+                sameHash.add(Snapshot(gen, shape.minX, shape.minY))
             }
             if (gen < maxGenerations) {
-                hash.advance(BigInteger.ONE)
+                life.advance(1L)
+                if (life.nodeCount > MAX_NODES) life.compact()
             }
         }
-        return Classification(rule, PatternOutcome.Unsettled(maxGenerations, hash.population, hash.boundingBox()))
+        return Classification(rule, PatternOutcome.Unsettled(maxGenerations, life.population, life.boundingBox()))
     }
 
     /**
@@ -153,26 +160,16 @@ object PatternClassifier {
 }
 
 private fun formatVelocity(dx: Long, dy: Long, period: Int): String {
-    val adx = abs(dx)
-    val ady = abs(dy)
-    val p = period.toLong()
-    return when {
-        adx == 0L || ady == 0L -> {
-            val dist = maxOf(adx, ady)
-            val g = gcd(dist, p)
-            val num = dist / g
-            val den = p / g
-            val ratio = if (num == 1L) "c/$den" else "${num}c/$den"
-            "$ratio orthogonal"
-        }
-        adx == ady -> {
-            val g = gcd(adx, p)
-            val num = adx / g
-            val den = p / g
-            val ratio = if (num == 1L) "c/$den" else "${num}c/$den"
-            "$ratio diagonal"
-        }
-        else -> "($dx,$dy)/${period}c oblique"
+    val far = maxOf(abs(dx), abs(dy))
+    val near = minOf(abs(dx), abs(dy))
+    val divisor = gcd(gcd(far, near), period.toLong())
+    val speed = if (period / divisor == 1L) "c" else "c/${period / divisor}"
+    val cells = far / divisor
+    val times = if (cells == 1L) "" else cells.toString()
+    return when (near) {
+        0L -> "$times$speed orthogonal"
+        far -> "$times$speed diagonal"
+        else -> "($cells,${near / divisor})$speed oblique"
     }
 }
 
