@@ -3,6 +3,14 @@
 Versions follow this rule: a bug or security fix increments `0.0.X`, and new functionality
 or new platform support increments `0.X.0`.
 
+## [0.4.1] - 2027-01-02
+
+### Fixed
+
+- `HashLife.set` threw `IllegalStateException` after an advance by about 2^60 generations or more, even when the
+  pattern was still tiny, as a blinker is after 10^30. Cells from `-2^61` until `2^61` can now always be set, as
+  the README says, and anything that lies beyond them stays as it is.
+
 ## [0.4.0] - 2026-12-24
 
 ### Fixed
