@@ -461,16 +461,34 @@ class HashLife @JvmOverloads constructor(val rule: Rule = Rule.CONWAY) {
      * outside it throws [IllegalArgumentException].
      */
     operator fun set(x: Long, y: Long, value: Boolean) {
-        check(root.level <= MAX_ADDRESSABLE_LEVEL) {
-            "the universe has grown beyond 64-bit coordinates and can no longer be edited"
-        }
         require(isEditable(x, y)) {
             "cell ($x, $y) is outside the editable range -2^61 until 2^61"
         }
         val magnitude = maxOf(if (x < 0) -x else x + 1, if (y < 0) -y else y + 1)
-        while (halfWidth(root) < magnitude) root = expand(root)
-        val half = halfWidth(root)
-        root = setIn(root, x + half, y + half, value)
+        while (root.level < MAX_ADDRESSABLE_LEVEL && halfWidth(root) < magnitude) root = expand(root)
+        root = setAroundOrigin(root, x, y, value)
+    }
+
+    /**
+     * Sets a cell of a node that is centered on the origin. After a huge advance the node can be too large for
+     * 64-bit arithmetic, but then every cell that can be set lies in its center.
+     */
+    private fun setAroundOrigin(n: Node, x: Long, y: Long, value: Boolean): Node {
+        if (n.level <= MAX_ADDRESSABLE_LEVEL) {
+            val half = halfWidth(n)
+            return setIn(n, x + half, y + half, value)
+        }
+        val c = setAroundOrigin(center(n), x, y, value)
+        val nw = n.nw!!
+        val ne = n.ne!!
+        val sw = n.sw!!
+        val se = n.se!!
+        return make(
+            make(nw.nw!!, nw.ne!!, nw.sw!!, c.nw!!),
+            make(ne.nw!!, ne.ne!!, c.ne!!, ne.se!!),
+            make(sw.nw!!, c.sw!!, sw.sw!!, sw.se!!),
+            make(c.se!!, se.ne!!, se.sw!!, se.se!!),
+        )
     }
 
     private fun isEditable(x: Long, y: Long): Boolean =

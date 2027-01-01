@@ -191,4 +191,37 @@ class HashLifeQueryTest {
             }
         }
     }
+
+    /** A huge advance makes the universe larger than 64-bit coordinates, also when the pattern stays tiny. */
+    @Test
+    fun cellsCanStillBeSetAfterAHugeAdvance() {
+        val hash = HashLife().apply { place(Patterns.BLINKER) }
+        hash.advance(BigInteger.TEN.pow(30))
+        val blinker = hash.cells()
+        assertEquals(3, blinker.size)
+
+        val limit = HashLife.MAX_COORDINATE
+        val added = listOf(5L to 7L, -1L to -1L, -limit to -limit, limit - 1 to limit - 1, -limit to limit - 1, limit - 1 to -limit)
+        for ((x, y) in added) hash[x, y] = true
+        assertEquals((blinker + added).toSet(), hash.cells().toSet())
+        for ((x, y) in added) hash[x, y] = false
+        assertEquals(blinker, hash.cells())
+        assertEquals(BigInteger.TEN.pow(30), hash.generation)
+    }
+
+    /** What lies beyond the cells that can be set must survive an edit near the origin. */
+    @Test
+    fun settingACellKeepsWhatLiesBeyondSixtyFourBits() {
+        val hash = HashLife().apply { place(Patterns.GOSPER_GUN) }
+        hash.advancePowerOfTwo(100)
+        val population = hash.exactPopulation
+        val box = hash.boundingBox()
+        assertFalse(hash[-500, -500])
+        hash[-500, -500] = true
+        assertTrue(hash[-500, -500])
+        assertEquals(population + BigInteger.ONE, hash.exactPopulation)
+        hash[-500, -500] = false
+        assertEquals(population, hash.exactPopulation)
+        assertEquals(box, hash.boundingBox())
+    }
 }
